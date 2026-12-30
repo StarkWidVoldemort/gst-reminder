@@ -1,5 +1,6 @@
 """Local dashboard. Listens on this computer only."""
 
+import calendar
 import os
 import re
 import secrets
@@ -20,20 +21,38 @@ PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
 <style>body{{font-family:system-ui,sans-serif;margin:24px}}table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #ddd;padding:8px;text-align:left}}.wrap{{overflow-x:auto}}
 input,select,button{{font:inherit;padding:6px}}input[type=checkbox]{{width:20px;height:20px}}
-.error{{color:#b3261e;font-weight:bold}}fieldset{{margin:16px 0}}</style>
+.error{{color:#b3261e;font-weight:bold}}fieldset{{margin:16px 0}}
+th[data-sort]{{cursor:pointer;text-decoration:underline}}</style>
 <h1>GST reminders</h1>{error}
-<form method="get">Bills month: <input type="month" name="month" value="{month}" max="{latest}"
- onchange="this.form.submit()"> <button>Show</button></form>
+<form method="get">Bills month:
+<select name="m" onchange="this.form.submit()">{months}</select>
+<select name="y" onchange="this.form.submit()">{years}</select></form>
 <p>{summary}</p>
-<fieldset><legend>Add a client</legend><form method="post" action="/add">{hidden}
-<input name="code" placeholder="Code e.g. C004" required>
-<input name="name" placeholder="Business name" required>
-<input name="phone" placeholder="10 digit mobile" required>
-<select name="filing"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select>
-<label><input type="checkbox" name="opt_in" value="yes"> Agreed to WhatsApp messages</label>
-<button>Add client</button></form></fieldset>
-<div class="wrap"><table><tr><th>Bills received</th><th>Code</th><th>Client</th><th>Phone</th>
-<th>Filing</th><th>Reminder</th><th>Agent's last decision</th><th></th></tr>{rows}</table></div></html>"""
+<fieldset><legend>{title}</legend>{client_form}</fieldset>
+<p>Click an underlined heading to sort.</p>
+<div class="wrap"><table id="t"><thead><tr><th data-sort>Bills received</th><th data-sort>Code</th>
+<th data-sort>Company</th><th data-sort>Client</th><th>Phone</th><th data-sort>Filing</th>
+<th data-sort>Reminder</th><th>Agent's last decision</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>
+<script>
+const body = document.querySelector("#t tbody");
+const heads = [...document.querySelectorAll("#t th")];
+const key = (row, i) => row.cells[i].dataset.key ?? row.cells[i].textContent;
+function sortBy(i, dir) {{
+  [...body.rows].sort((a, b) => dir * key(a, i).localeCompare(key(b, i), undefined, {{numeric: true}}))
+    .forEach(row => body.appendChild(row));
+}}
+let saved = null;
+try {{ saved = JSON.parse(localStorage.getItem("sort")); }} catch (e) {{}}
+if (saved) sortBy(saved.i, saved.dir);
+heads.forEach((th, i) => {{
+  if (!th.hasAttribute("data-sort")) return;
+  th.onclick = () => {{
+    saved = {{i: i, dir: saved && saved.i === i ? -saved.dir : 1}};
+    sortBy(saved.i, saved.dir);
+    try {{ localStorage.setItem("sort", JSON.stringify(saved)); }} catch (e) {{}}
+  }};
+}});
+</script></html>"""
 
 
 def latest_month(today: date) -> str:
@@ -46,20 +65,46 @@ def valid_month(value: str, today: date) -> str:
     return value if ok else latest
 
 
-def render(db: Database, settings: Settings, today: date, month: str, error: str = "") -> str:
+def client_form(hidden: str, client=None) -> str:
+    """The add form, or the edit form when a client is given."""
+    value = {k: escape(client[k]) if client else "" for k in ("code", "name", "contact", "phone")}
+    quarterly = " selected" if client and client["filing"] == "quarterly" else ""
+    return (
+        f"<form method='post' action='{'/edit' if client else '/add'}'>{hidden}"
+        f"<input name='code' placeholder='Code e.g. C004' value='{value['code']}' required"
+        f"{' readonly' if client else ''}> "
+        f"<input name='name' placeholder='Company name' value='{value['name']}' required> "
+        f"<input name='contact' placeholder=\"Client's name\" value='{value['contact']}' required> "
+        f"<input name='phone' placeholder='10 digit mobile' value='{value['phone']}' required> "
+        f"<select name='filing'><option value='monthly'>Monthly</option>"
+        f"<option value='quarterly'{quarterly}>Quarterly</option></select> "
+        f"<button>{'Save changes' if client else 'Add client'}</button>"
+        f"{' <a href=/>Cancel</a>' if client else ''}</form>")
+
+
+def render(db: Database, settings: Settings, today: date, month: str, error: str = "",
+           edit: str = "") -> str:
     month = valid_month(month, today)
     hidden = (f"<input type='hidden' name='token' value='{TOKEN}'>"
               f"<input type='hidden' name='month' value='{month}'>")
     rows, pending, received = [], 0, 0
+    last = latest_month(today)
+    months = "".join(
+        f"<option value='{n:02d}'{' selected' if n == int(month[5:]) else ''}>{calendar.month_name[n]}</option>"
+        for n in range(1, 13))
+    years = "".join(
+        f"<option{' selected' if y == int(month[:4]) else ''}>{y}</option>"
+        for y in range(2026, int(last[:4]) + 1))
     for c in db.clients():
         code = escape(c["code"])
         period = month_period(month, c["filing"])
         if period is None:
-            box, message, why = "Due at quarter end", "-", "-"
+            box, message, why, state = "Due at quarter end", "-", "-", "2"
         else:
             done = db.is_submitted(c["code"], period)
             received += done
             pending += not done
+            state = "1" if done else "0"
             box = (f"<form method='post' action='/received'>{hidden}"
                    f"<input type='hidden' name='code' value='{code}'>"
                    f"<input type='checkbox' name='done' value='1' aria-label='Bills received'"
@@ -71,14 +116,18 @@ def render(db: Database, settings: Settings, today: date, month: str, error: str
         delete = (f"<form method='post' action='/delete' onsubmit=\"return confirm("
                   f"'Delete this client and their history?')\">{hidden}"
                   f"<input type='hidden' name='code' value='{code}'><button>Delete</button></form>")
-        opt = "" if c["opt_in"] else " (no messages)"
-        rows.append(f"<tr><td>{box}</td><td>{code}</td><td>{escape(c['name'])}</td>"
+        opt = "" if c["opt_in"] else " (reminders off)"
+        edit_link = f"<a href='/?month={month}&edit={quote(c['code'])}'>Edit</a>"
+        rows.append(f"<tr><td data-key='{state}'>{box}</td><td>{code}</td><td>{escape(c['name'])}</td>"
+                    f"<td>{escape(c['contact'] or '-')}</td>"
                     f"<td>{escape(c['phone'])}{opt}</td><td>{c['filing']}</td>"
-                    f"<td>{escape(message)}</td><td>{escape(why)}</td><td>{delete}</td></tr>")
+                    f"<td>{escape(message)}</td><td>{escape(why)}</td><td>{edit_link} {delete}</td></tr>")
+    editing = next((c for c in db.clients() if c["code"] == edit), None)
     mode = "DRY RUN (nothing is really sent)" if settings.dry_run else "LIVE"
     return PAGE.format(
-        error=f"<p class='error'>{escape(error)}</p>" if error else "", month=month,
-        latest=latest_month(today), hidden=hidden, rows="".join(rows),
+        error=f"<p class='error'>{escape(error)}</p>" if error else "", months=months,
+        years=years, title="Edit client" if editing else "Add a client",
+        client_form=client_form(hidden, editing), rows="".join(rows),
         summary=f"{pending} pending, {received} received. Mode: {mode}")
 
 
@@ -87,14 +136,20 @@ def handle_post(db: Database, path: str, form: dict, today: date) -> str:
     code = form.get("code", "").strip()
     if path == "/add":
         try:
-            db.add_client({**form, "opt_in": form.get("opt_in", "no")})
+            # Only add clients who have agreed to WhatsApp messages.
+            db.add_client({**form, "opt_in": "yes"})
         except ValueError as e:
             return f"Not added: {e}"
         return ""
     client = next((c for c in db.clients() if c["code"] == code), None)
     if client is None:
         return "Client not found"
-    if path == "/delete":
+    if path == "/edit":
+        try:
+            db.update_client({**form, "opt_in": "yes"})
+        except ValueError as e:
+            return f"Not saved: {e}"
+    elif path == "/delete":
         db.delete_client(code)
     elif path == "/received":
         period = month_period(valid_month(form.get("month", ""), today), client["filing"])
@@ -119,8 +174,14 @@ def serve(db: Database, settings: Settings, port: int = 8000, today: date | None
             if parts.path != "/":
                 return self.send_error(404)
             query = parse_qs(parts.query)
-            body = render(db, settings, today or now_ist().date(),
-                          query.get("month", [""])[0], query.get("error", [""])[0]).encode()
+            day = today or now_ist().date()
+            month = query.get("month", [""])[0]
+            error = query.get("error", [""])[0]
+            if "m" in query and "y" in query:  # from the two dropdowns
+                month = f"{query['y'][0]}-{query['m'][0]}"
+                if month > latest_month(day):
+                    error = "That month has not ended yet. Showing the latest finished month."
+            body = render(db, settings, day, month, error, query.get("edit", [""])[0]).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

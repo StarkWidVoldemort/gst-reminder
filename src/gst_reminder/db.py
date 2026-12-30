@@ -9,7 +9,7 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (
     code TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL,
-    filing TEXT NOT NULL, opt_in INTEGER NOT NULL);
+    filing TEXT NOT NULL, opt_in INTEGER NOT NULL, contact TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS submissions (
     code TEXT, period TEXT, received_on TEXT, PRIMARY KEY (code, period));
 CREATE TABLE IF NOT EXISTS messages (
@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS decisions (
     code TEXT, period TEXT, at TEXT, action TEXT, tone TEXT,
     source TEXT, reason TEXT);
 """
+
+
+COLUMNS = "clients (code, name, phone, filing, opt_in, contact) VALUES (?,?,?,?,?,?)"
 
 
 def clean_client(row: dict) -> tuple:
@@ -39,7 +42,8 @@ def clean_client(row: dict) -> tuple:
         raise ValueError("phone must be a 10 digit Indian mobile number")
     if filing not in ("monthly", "quarterly"):
         raise ValueError("filing must be monthly or quarterly")
-    return code, name, phone, filing, int(opt_in == "yes")
+    contact = (row.get("contact") or "").strip()
+    return code, name, phone, filing, int(opt_in == "yes"), contact
 
 
 class Database:
@@ -48,6 +52,9 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con:
             con.executescript(SCHEMA)
+            # Upgrade databases made before contact names existed.
+            if "contact" not in [c["name"] for c in con.execute("PRAGMA table_info(clients)")]:
+                con.execute("ALTER TABLE clients ADD COLUMN contact TEXT NOT NULL DEFAULT ''")
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.path, timeout=10)
@@ -68,14 +75,20 @@ class Database:
                 except ValueError as e:
                     raise ValueError(f"line {n}: {e}") from None
         with closing(self._connect()) as con, con:
-            con.executemany("INSERT OR REPLACE INTO clients VALUES (?,?,?,?,?)", rows)
+            con.executemany(f"INSERT OR REPLACE INTO {COLUMNS}", rows)
         return len(rows)
 
     def add_client(self, row: dict) -> None:
         try:
-            self._run("INSERT INTO clients VALUES (?,?,?,?,?)", clean_client(row))
+            self._run(f"INSERT INTO {COLUMNS}", clean_client(row))
         except sqlite3.IntegrityError:
             raise ValueError("that code is already used") from None
+
+    def update_client(self, row: dict) -> None:
+        """Change a client's details. The code and history stay."""
+        code, name, phone, filing, opt_in, contact = clean_client(row)
+        self._run("UPDATE clients SET name=?, phone=?, filing=?, opt_in=?, contact=? WHERE code=?",
+                  (name, phone, filing, opt_in, contact, code))
 
     def delete_client(self, code: str) -> None:
         """Remove the client and their history, so a reused code starts clean."""

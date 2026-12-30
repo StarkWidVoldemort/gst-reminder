@@ -34,7 +34,7 @@ def main() -> None:
         except (ValueError, OSError) as e:
             raise SystemExit(f"Import failed: {e}")
     elif args.command == "test-send":
-        params = ["Test Client", "December 2026", "GSTR-1", "11 Jan 2027", settings.firm_name]
+        params = ["Test Client", "Sample Traders (December 2026)", "GSTR-1", "11 Jan 2027", settings.firm_name]
         try:
             message_id = send_template(args.phone.lstrip("+"), settings.template_gentle,
                                        params, settings)

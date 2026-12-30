@@ -92,7 +92,8 @@ def run(db: Database, settings: Settings, now: datetime, ask=ask_llm, send=send_
             counts["skipped"] += 1
             continue
         template = settings.template_urgent if tone == "urgent" else settings.template_gentle
-        params = [client["name"], cycle.label, cycle.target,
+        # "name" is the company; the company goes with the month so each message is specific.
+        params = [client["contact"] or client["name"], f"{client['name']} ({cycle.label})", cycle.target,
                   f"{cycle.due:%d %b %Y}", settings.firm_name]
         try:
             if live:
