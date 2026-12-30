@@ -1,0 +1,14 @@
+[project]
+name = "gst-reminder"
+version = "0.1.0"
+description = "WhatsApp reminders for clients to send GST bills"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+gst-reminder = "gst_reminder.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.7,<1.0"]
+build-backend = "uv_build"

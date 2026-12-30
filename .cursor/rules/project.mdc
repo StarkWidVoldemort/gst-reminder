@@ -1,0 +1,11 @@
+---
+description: Rules for the GST reminder project
+alwaysApply: true
+---
+- Use uv for everything (uv run, uv add). Never call pip directly.
+- Code lives in src/gst_reminder/, tests in tests/. One responsibility per file.
+- Prefer the standard library. Ask before adding a dependency.
+- Never send client names, phone numbers or GSTINs to the LLM.
+- Safety rules (opt-in, submitted, daily limit) stay in code, never in the prompt.
+- Never read, print or commit .env or anything in data/ except the example CSV.
+- Run `uv run python -m unittest discover -s tests` after every change.
