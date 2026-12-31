@@ -21,12 +21,21 @@ $message = @"
 
 Dear Test Client,
 
-This is a gentle reminder to share your GST bills and invoices for Sample Traders (December 2026). We need them to prepare and file your GSTR-1, which is due on 11 Jan 2027.
+Greetings of the day!
 
-Kindly send the documents at your earliest convenience. If you have already shared them, please ignore this message.
+This is a gentle reminder to share your GST bills and invoices for Sample Traders (December 2026). 
 
-Regards,
+Return to be filed: GSTR-1
+Due date: 11 Jan 2027
+
+Kindly send the documents to 9810207426 at your earliest convenience, so that we can file your return on time. If you have already shared them or if your return for the month is nill, please ignore this message.
+
+Thank you for your cooperation.
+
+Warm Regards,
 $firm Accounts Team
+
+_this number does not receive replies._
 "@
 
 $body = @{ messaging_product = "whatsapp"; to = $To; type = "text"; text = @{ body = $message } } | ConvertTo-Json
