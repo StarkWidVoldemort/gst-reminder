@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
@@ -87,7 +88,8 @@ class AgentTests(unittest.TestCase):
 
     def test_old_database_is_upgraded(self):
         path = Path(self.tmp.name, "old.db")
-        with sqlite3.connect(path) as con:
+        # Close explicitly: Windows cannot delete a database that is still open.
+        with closing(sqlite3.connect(path)) as con, con:
             con.execute("CREATE TABLE clients (code TEXT PRIMARY KEY, name TEXT, phone TEXT,"
                         " filing TEXT, opt_in INTEGER)")
             con.execute("INSERT INTO clients VALUES ('O','Old Co','919800000004','monthly',1)")
