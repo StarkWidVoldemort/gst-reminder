@@ -1,4 +1,3 @@
-code,name,phone,filing,opt_in
-C001,Sharma Traders,919800000001,monthly,yes
-C002,Verma Enterprises,919800000002,monthly,yes
-C003,Iyer Textiles,919800000003,quarterly,yes
+code,name,contact,phone,filing,opt_in
+C001,Sharma Traders,Ravi Sharma,919800000001,monthly,yes
+C002,Verma Enterprises,Neha Verma,919800000002,monthly,yes

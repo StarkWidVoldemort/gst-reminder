@@ -61,7 +61,7 @@ def latest_month(today: date) -> str:
 
 def valid_month(value: str, today: date) -> str:
     latest = latest_month(today)
-    ok = re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", value or "") and value <= latest
+    ok = re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", value or "")
     return value if ok else latest
 
 
@@ -72,7 +72,8 @@ def client_form(hidden: str, client=None) -> str:
     return (
         f"<form method='post' action='{'/edit' if client else '/add'}'>{hidden}"
         f"<input name='code' placeholder='Code e.g. C004' value='{value['code']}' required"
-        f"{' readonly' if client else ''}> "
+        "> "
+        f"<input type='hidden' name='old_code' value='{value['code']}'>"
         f"<input name='name' placeholder='Company name' value='{value['name']}' required> "
         f"<input name='contact' placeholder=\"Client's name\" value='{value['contact']}' required> "
         f"<input name='phone' placeholder='10 digit mobile' value='{value['phone']}' required> "
@@ -88,13 +89,14 @@ def render(db: Database, settings: Settings, today: date, month: str, error: str
     hidden = (f"<input type='hidden' name='token' value='{TOKEN}'>"
               f"<input type='hidden' name='month' value='{month}'>")
     rows, pending, received = [], 0, 0
-    last = latest_month(today)
+    if month > latest_month(today) and not error:
+        error = "This month has not ended yet, so no reminders are due for it."
     months = "".join(
         f"<option value='{n:02d}'{' selected' if n == int(month[5:]) else ''}>{calendar.month_name[n]}</option>"
         for n in range(1, 13))
     years = "".join(
         f"<option{' selected' if y == int(month[:4]) else ''}>{y}</option>"
-        for y in range(2026, int(last[:4]) + 1))
+        for y in range(2025, max(today.year + 1, int(month[:4])) + 1))
     for c in db.clients():
         code = escape(c["code"])
         period = month_period(month, c["filing"])
@@ -141,12 +143,13 @@ def handle_post(db: Database, path: str, form: dict, today: date) -> str:
         except ValueError as e:
             return f"Not added: {e}"
         return ""
-    client = next((c for c in db.clients() if c["code"] == code), None)
+    old_code = form.get("old_code", "").strip() if path == "/edit" else ""
+    client = next((c for c in db.clients() if c["code"] == (old_code or code)), None)
     if client is None:
         return "Client not found"
     if path == "/edit":
         try:
-            db.update_client({**form, "opt_in": "yes"})
+            db.update_client({**form, "opt_in": "yes"}, old_code or None)
         except ValueError as e:
             return f"Not saved: {e}"
     elif path == "/delete":
@@ -179,8 +182,6 @@ def serve(db: Database, settings: Settings, port: int = 8000, today: date | None
             error = query.get("error", [""])[0]
             if "m" in query and "y" in query:  # from the two dropdowns
                 month = f"{query['y'][0]}-{query['m'][0]}"
-                if month > latest_month(day):
-                    error = "That month has not ended yet. Showing the latest finished month."
             body = render(db, settings, day, month, error, query.get("edit", [""])[0]).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

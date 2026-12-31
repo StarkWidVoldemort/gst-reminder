@@ -1,8 +1,12 @@
+import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
+from unittest import mock
+
+from gst_reminder import llm
 
 from gst_reminder.agent import decide, run
 from gst_reminder.calendar_rules import current_cycle, latest_cycle
@@ -74,6 +78,21 @@ class AgentTests(unittest.TestCase):
     def test_fallback_when_model_down(self):
         self.assertEqual(decide({"days_left": 5}, self.settings, down)[1], "fallback")
 
+    def test_message_names_client_and_company(self):
+        self.db.add_client({"code": "C", "name": "Acme", "contact": "Ravi",
+                            "phone": "9800000003", "filing": "monthly", "opt_in": "yes"})
+        self.at(5)
+        detail = self.db.history("C", "2026-12", False)[0]["detail"]
+        self.assertIn("'Ravi', 'Acme (December 2026)'", detail)
+
+    def test_old_database_is_upgraded(self):
+        path = Path(self.tmp.name, "old.db")
+        with sqlite3.connect(path) as con:
+            con.execute("CREATE TABLE clients (code TEXT PRIMARY KEY, name TEXT, phone TEXT,"
+                        " filing TEXT, opt_in INTEGER)")
+            con.execute("INSERT INTO clients VALUES ('O','Old Co','919800000004','monthly',1)")
+        self.assertEqual(Database(path).clients()[0]["contact"], "")
+
     def test_bad_csv_saves_nothing(self):
         bad = Path(self.tmp.name, "bad.csv")
         bad.write_text("code,name,phone,filing,opt_in\nZ,Zed,123,monthly,yes\n")
@@ -96,6 +115,28 @@ class DashboardTests(AgentTests.__bases__[0]):
         return self.post("/add", code="A", name="<b>Ann</b>", phone="9800000001",
                          filing="monthly", opt_in="yes")
 
+    def test_edit_keeps_ticks_and_sets_contact(self):
+        self.add()
+        self.post("/received", code="A", month="2026-11", done="1")
+        self.assertIn("Edit client", render(self.db, get_settings(), self.today, "", edit="A"))
+        self.assertEqual(self.post("/edit", code="A", name="Acme", contact="Ravi",
+                                   phone="9800000001", filing="monthly"), "")
+        self.assertEqual(self.db.clients()[0]["contact"], "Ravi")
+        self.assertTrue(self.db.is_submitted("A", "2026-11"))
+
+    def test_code_can_change_and_history_moves(self):
+        self.add()
+        self.post("/received", code="A", month="2026-11", done="1")
+        form = dict(old_code="A", code="B", name="Acme", contact="Ravi",
+                    phone="9800000001", filing="monthly")
+        self.assertEqual(self.post("/edit", **form), "")
+        self.assertTrue(self.db.is_submitted("B", "2026-11"))
+        self.assertEqual([c["code"] for c in self.db.clients()], ["B"])
+
+    def test_other_years_can_be_selected(self):
+        page = render(self.db, get_settings(), self.today, "2027-03")
+        self.assertIn("<option selected>2027</option>", page)
+
     def test_add_tick_delete(self):
         self.assertEqual(self.add(), "")
         self.assertIn("already used", self.add())
@@ -108,6 +149,20 @@ class DashboardTests(AgentTests.__bases__[0]):
         self.assertFalse(self.db.is_submitted("A", "2026-11"))
         self.post("/delete", code="A")
         self.assertEqual(self.db.clients(), [])
+
+
+class FailoverTests(unittest.TestCase):
+    def test_backup_used_when_main_fails(self):
+        settings = replace(get_settings(), llm_base_url="http://main",
+                           backup_base_url="http://backup")
+
+        def fake(url, key, model, facts):
+            if url == "http://main":
+                raise OSError("429")
+            return {"action": "send", "tone": "gentle", "reason": "ok"}
+
+        with mock.patch.object(llm, "_ask_one", fake):
+            self.assertEqual(llm.ask_llm({}, settings)["action"], "send")
 
 
 class ParseTests(unittest.TestCase):

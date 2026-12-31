@@ -84,11 +84,19 @@ class Database:
         except sqlite3.IntegrityError:
             raise ValueError("that code is already used") from None
 
-    def update_client(self, row: dict) -> None:
-        """Change a client's details. The code and history stay."""
+    def update_client(self, row: dict, old_code: str | None = None) -> None:
+        """Change a client's details, including the code. History moves with it."""
         code, name, phone, filing, opt_in, contact = clean_client(row)
-        self._run("UPDATE clients SET name=?, phone=?, filing=?, opt_in=?, contact=? WHERE code=?",
-                  (name, phone, filing, opt_in, contact, code))
+        old_code = old_code or code
+        try:
+            with closing(self._connect()) as con, con:
+                con.execute(
+                    "UPDATE clients SET code=?, name=?, phone=?, filing=?, opt_in=?, contact=? "
+                    "WHERE code=?", (code, name, phone, filing, opt_in, contact, old_code))
+                for table in ("submissions", "messages", "decisions"):
+                    con.execute(f"UPDATE {table} SET code=? WHERE code=?", (code, old_code))
+        except sqlite3.IntegrityError:
+            raise ValueError("that code is already used") from None
 
     def delete_client(self, code: str) -> None:
         """Remove the client and their history, so a reused code starts clean."""

@@ -1,7 +1,11 @@
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 data/*
 !data/clients.example.csv
+*.db
 *.log
-temp.ps
+*.url
+temp.ps*
