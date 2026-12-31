@@ -120,6 +120,12 @@ Then set `DRY_RUN=false`, keep only your own number as a client, and run `uv run
 between 10:00 and 19:00 in a month when a return is due.
 `sent` means WhatsApp accepted the message, not that it was delivered or read.
 
+## New Windows computer (quick setup)
+Copy the project folder (without `.venv`), add `.env` (and `data/gst.db` for existing clients),
+then double-click `setup.bat`. Answer `y` on **one computer only**: each computer has its own
+database, so two senders would remind clients twice or after their bills were received.
+This does the steps in section 5 for you.
+
 ## 5. Run it daily (11:00)
 The computer must be on and connected to the internet.
 
