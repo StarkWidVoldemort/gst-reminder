@@ -17,19 +17,16 @@ copy /y .env .env.backup >nul
 if exist data\gst.db copy /y data\gst.db data\gst.db.backup >nul
 
 if not exist .git git init -q
-git remote get-url origin >nul 2>&1 && goto fetch
-set /p REPO=Paste your GitHub repository address and press Enter: 
-git remote add origin "%REPO%" || goto failed
+set "REPO=https://github.com/StarkWidVoldemort/gst-reminder"
+git remote get-url origin >nul 2>&1 || git remote add origin %REPO%
+git remote set-url origin %REPO% || goto failed
 
-:fetch
-git fetch origin HEAD || goto badfetch
+git fetch origin HEAD || goto failed
 git reset --hard FETCH_HEAD || goto failed
 uv sync || goto failed
 echo Updated.
 goto end
 
-:badfetch
-git remote remove origin
 :failed
 echo Update failed. Send a screenshot of the message above.
 :end
