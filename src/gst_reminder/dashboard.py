@@ -122,7 +122,7 @@ def render(db: Database, settings: Settings, today: date, month: str, error: str
                    f"<input type='checkbox' name='done' value='1' aria-label='Bills received'"
                    f"{' checked' if done else ''} onchange='this.form.submit()'></form>")
             history = db.history(c["code"], period, live=not settings.dry_run)
-            message = f"{history[-1]['status']} on {history[-1]['sent_on']}" if history else "Not sent"
+            message = f"{history[-1]['status']} on {date.fromisoformat(history[-1]['sent_on']):%d %b %Y}" if history else "Not sent"
             d = db.last_decision(c["code"], period)
             why = f"{d['action']} ({d['source']}): {d['reason']}" if d else "-"
         delete = (f"<form method='post' action='/delete' onsubmit=\"return confirm("

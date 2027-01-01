@@ -12,7 +12,7 @@ from .config import Settings
 SYSTEM = (
     "You schedule polite reminders asking an accounting client to send GST bills. "
     "Avoid nagging, but make sure the filing is not late. "
-    'Reply with JSON only: {"action":"send"|"wait","tone":"gentle"|"urgent","reason":"short"}'
+    'Reply with JSON only: {"action":"send"|"wait","tone":"gentle"|"urgent","reason":"<why, in 3 to 10 words>"}'
 )
 
 
