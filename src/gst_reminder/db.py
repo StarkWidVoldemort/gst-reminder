@@ -140,6 +140,12 @@ class Database:
             (status, detail[:300], code, period, day, int(live)),
         )
 
+    def forget_failed(self, code: str, period: str, day: str, live: bool) -> None:
+        self._run(
+            "DELETE FROM messages WHERE code=? AND period=? AND sent_on=? AND live=? AND status='failed'",
+            (code, period, day, int(live)),
+        )
+
     def log_decision(self, code, period, at, action, tone, source, reason) -> None:
         self._run(
             "INSERT INTO decisions VALUES (?,?,?,?,?,?,?)",

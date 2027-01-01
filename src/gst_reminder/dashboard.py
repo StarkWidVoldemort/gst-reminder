@@ -5,14 +5,16 @@ import os
 import re
 import secrets
 import webbrowser
-from datetime import date
+from datetime import date, datetime
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
+from .agent import manual_block, send_now
 from .calendar_rules import latest_cycle, month_period
-from .config import Settings, now_ist
+from .config import IST, Settings, now_ist
 from .db import Database
+from .whatsapp import send_template
 
 TOKEN = secrets.token_urlsafe(16)  # stops other websites submitting the forms
 
@@ -21,13 +23,14 @@ PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
 <style>body{{font-family:system-ui,sans-serif;margin:24px}}table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #ddd;padding:8px;text-align:left}}.wrap{{overflow-x:auto}}
 input,select,button{{font:inherit;padding:6px}}input[type=checkbox]{{width:20px;height:20px}}
-.error{{color:#b3261e;font-weight:bold}}fieldset{{margin:16px 0}}
+.error{{color:#b3261e;font-weight:bold}}.note{{font-weight:bold}}fieldset{{margin:16px 0}}
 th[data-sort]{{cursor:pointer;text-decoration:underline}}</style>
 <h1>GST reminders</h1>{error}
 <form method="get">Bills month:
 <select name="m" onchange="this.form.submit()">{months}</select>
 <select name="y" onchange="this.form.submit()">{years}</select></form>
 <p>{summary}</p>
+{note}{send_all}
 <fieldset><legend>{title}</legend>{client_form}</fieldset>
 <p>Click an underlined heading to sort.</p>
 <div class="wrap"><table id="t"><thead><tr><th data-sort>Bills received</th><th data-sort>Code</th>
@@ -84,11 +87,12 @@ def client_form(hidden: str, client=None) -> str:
 
 
 def render(db: Database, settings: Settings, today: date, month: str, error: str = "",
-           edit: str = "") -> str:
+           edit: str = "", note: str = "") -> str:
     month = valid_month(month, today)
     hidden = (f"<input type='hidden' name='token' value='{TOKEN}'>"
               f"<input type='hidden' name='month' value='{month}'>")
-    rows, pending, received = [], 0, 0
+    rows, pending, received, ready = [], 0, 0, 0
+    real = "" if settings.dry_run else "REAL "
     if month > latest_month(today) and not error:
         error = "This month has not ended yet, so no reminders are due for it."
     months = "".join(
@@ -100,6 +104,12 @@ def render(db: Database, settings: Settings, today: date, month: str, error: str
     for c in db.clients():
         code = escape(c["code"])
         period = month_period(month, c["filing"])
+        send = ""
+        if manual_block(db, settings, c, month, today) is None:
+            ready += 1
+            send = (f"<form method='post' action='/send' onsubmit=\"return confirm("
+                    f"'Send a {real}WhatsApp reminder to this client?')\">{hidden}"
+                    f"<input type='hidden' name='code' value='{code}'><button>Send now</button></form>")
         if period is None:
             box, message, why, state = "Due at quarter end", "-", "-", "2"
         else:
@@ -123,10 +133,14 @@ def render(db: Database, settings: Settings, today: date, month: str, error: str
         rows.append(f"<tr><td data-key='{state}'>{box}</td><td>{code}</td><td>{escape(c['name'])}</td>"
                     f"<td>{escape(c['contact'] or '-')}</td>"
                     f"<td>{escape(c['phone'])}{opt}</td><td>{c['filing']}</td>"
-                    f"<td>{escape(message)}</td><td>{escape(why)}</td><td>{edit_link} {delete}</td></tr>")
+                    f"<td>{escape(message)}</td><td>{escape(why)}</td><td>{send} {edit_link} {delete}</td></tr>")
     editing = next((c for c in db.clients() if c["code"] == edit), None)
     mode = "DRY RUN (nothing is really sent)" if settings.dry_run else "LIVE"
+    send_all = (f"<form method='post' action='/send-all' onsubmit=\"return confirm("
+                f"'Send {real}WhatsApp reminders to {ready} client(s)?')\">{hidden}"
+                f"<button>Send to all pending ({ready})</button></form>") if ready else ""
     return PAGE.format(
+        note=f"<p class='note'>{escape(note)}</p>" if note else "", send_all=send_all,
         error=f"<p class='error'>{escape(error)}</p>" if error else "", months=months,
         years=years, title="Edit client" if editing else "Add a client",
         client_form=client_form(hidden, editing), rows="".join(rows),
@@ -161,6 +175,26 @@ def handle_post(db: Database, path: str, form: dict, today: date) -> str:
     return ""
 
 
+def handle_send(db: Database, settings: Settings, path: str, form: dict, now: datetime,
+                send=send_template) -> str:
+    """The "Send now" and "Send to all pending" buttons. Returns a line to show."""
+    month = valid_month(form.get("month", ""), now.date())
+    clients = db.clients()
+    if path == "/send":
+        clients = [c for c in clients if c["code"] == form.get("code", "").strip()]
+        if not clients:
+            return "Client not found"
+    else:
+        clients = [c for c in clients if manual_block(db, settings, c, month, now.date()) is None]
+    results = [(c["code"], *send_now(db, settings, c, month, now, send)) for c in clients]
+    count = {s: sum(r[1] == s for r in results) for s in ("sent", "dry_run", "failed", "skipped")}
+    text = (f"Sent: {count['sent']}, dry run: {count['dry_run']}, failed: {count['failed']}, "
+            f"skipped: {count['skipped']}.")
+    problems = [f"{code}: {detail}" for code, status, detail in results
+                if status in ("failed", "skipped")]
+    return f"{text} {problems[0][:200]}" if problems else text
+
+
 class Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"  # Windows would allow two copies on one port
 
@@ -182,7 +216,8 @@ def serve(db: Database, settings: Settings, port: int = 8000, today: date | None
             error = query.get("error", [""])[0]
             if "m" in query and "y" in query:  # from the two dropdowns
                 month = f"{query['y'][0]}-{query['m'][0]}"
-            body = render(db, settings, day, month, error, query.get("edit", [""])[0]).encode()
+            body = render(db, settings, day, month, error, query.get("edit", [""])[0],
+                          query.get("note", [""])[0]).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -197,10 +232,16 @@ def serve(db: Database, settings: Settings, port: int = 8000, today: date | None
             if form.get("token") != TOKEN:
                 return self.send_error(403, "Reload the page and try again")
             day = today or now_ist().date()
-            error = handle_post(db, self.path, form, day)
+            error = note = ""
+            if self.path in ("/send", "/send-all"):
+                now = datetime(day.year, day.month, day.day, 11, tzinfo=IST) if today else now_ist()
+                note = handle_send(db, settings, self.path, form, now)
+            else:
+                error = handle_post(db, self.path, form, day)
             self.send_response(303)
             self.send_header("Location",
-                             f"/?month={valid_month(form.get('month', ''), day)}&error={quote(error)}")
+                             f"/?month={valid_month(form.get('month', ''), day)}&error={quote(error)}"
+                             f"&note={quote(note)}")
             self.end_headers()
 
     try:

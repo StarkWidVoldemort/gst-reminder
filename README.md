@@ -138,6 +138,9 @@ The computer must be on and connected to the internet.
 ## Daily routine
 Double-click `start-dashboard.bat` (Windows) or `start-dashboard.command` (Mac).
 Choose the bills month and year, tick **Bills received**, and add, edit or delete clients.
+**Send now** and **Send to all pending** send without asking the model or waiting for the gap between
+reminders. They still skip received bills and anyone already messaged today, work only while that
+month's return is due, and send real messages only between 10:00 and 19:00.
 Click an underlined heading to sort. Use one row per company; one person can have several rows.
 Only add clients who agreed to receive WhatsApp messages.
 

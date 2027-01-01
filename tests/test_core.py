@@ -12,7 +12,7 @@ from gst_reminder import llm
 from gst_reminder.agent import decide, run
 from gst_reminder.calendar_rules import current_cycle, latest_cycle
 from gst_reminder.config import IST, get_settings
-from gst_reminder.dashboard import handle_post, render
+from gst_reminder.dashboard import handle_post, handle_send, render
 from gst_reminder.db import Database
 from gst_reminder.llm import parse_decision
 
@@ -85,6 +85,28 @@ class AgentTests(unittest.TestCase):
         self.at(5)
         detail = self.db.history("C", "2026-12", False)[0]["detail"]
         self.assertIn("'Ravi', 'Acme (December 2026)'", detail)
+
+    def test_send_now_button_and_no_repeat(self):
+        now = datetime(2027, 1, 5, 11, tzinfo=IST)
+        form = {"code": "A", "month": "2026-12"}
+        self.assertIn("Send to all pending (1)",
+                      render(self.db, self.settings, now.date(), "2026-12"))
+        self.assertIn("dry run: 1", handle_send(self.db, self.settings, "/send", form, now))
+        self.assertIn("already sent today", handle_send(self.db, self.settings, "/send", form, now))
+        self.assertEqual(self.at(5)["dry_run"], 0)
+
+    def test_send_all_skips_received_and_retries_failed(self):
+        live = replace(self.settings, dry_run=False)
+        now = datetime(2027, 1, 5, 11, tzinfo=IST)
+        form = {"month": "2026-12"}
+
+        def broken(*args):
+            raise RuntimeError("no internet")
+
+        self.assertIn("failed: 1", handle_send(self.db, live, "/send-all", form, now, broken))
+        self.assertIn("Sent: 1", handle_send(self.db, live, "/send-all", form, now, lambda *a: "id"))
+        self.db.set_submitted("A", "2026-12", "2027-01-05")
+        self.assertIn("Sent: 0", handle_send(self.db, live, "/send-all", form, now, lambda *a: "id"))
 
     def test_old_database_is_upgraded(self):
         path = Path(self.tmp.name, "old.db")
